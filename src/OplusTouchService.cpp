@@ -36,11 +36,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "CameraLauncher.h"
 #include "GestureWatcher.h"
+#include "TouchNodeBackend.h"
 
 using ::aidl::vendor::oplus::hardware::touch::IOplusTouchEventCallback;
 using ::aidl::vendor::oplus::hardware::touch::OplusTouchInfo;
@@ -69,7 +72,6 @@ constexpr int32_t kGestureBitDoubleTap = 0x10000;
 
 // OplusTouchStatus.
 constexpr int32_t kStatusOk = 0;
-constexpr int32_t kStatusFailed = 1;
 
 // A negative result is what the framework treats as a failure
 // (ColorTouchNodeManagerService: "if-gez v1" -> success).
@@ -178,19 +180,45 @@ public:
 
     ::ndk::ScopedAStatus initialize(int32_t* _aidl_return) override {
         *_aidl_return = kStatusOk;
+        // Diagnostic only: presence probing is never a startup gate.
+        __android_log_print(ANDROID_LOG_INFO, kTag,
+                            "hbp=%d touchpanel=%d gesture=%d",
+                            oplus_touch::TouchNodeBackend::hbpPresent(),
+                            oplus_touch::TouchNodeBackend::touchpanelPresent(),
+                            oplus_touch::TouchNodeBackend::gesturePresent());
         return ::ndk::ScopedAStatus::ok();
     }
 
     ::ndk::ScopedAStatus isTouchNodeSupport(int32_t in_deviceId, int32_t in_nodeFlag,
                                            int32_t* _aidl_return) override {
         (void)in_deviceId;
-        *_aidl_return = isSupportedNode(in_nodeFlag) ? 1 : 0;
+        std::string touchpanelPath;
+        const bool supported =
+                isSupportedNode(in_nodeFlag) ||
+                oplus_touch::TouchNodeBackend::touchpanelNodePath(in_nodeFlag, &touchpanelPath);
+        *_aidl_return = supported ? 1 : 0;
         return ::ndk::ScopedAStatus::ok();
     }
 
     ::ndk::ScopedAStatus touchReadNodeFile(int32_t in_deviceId, int32_t in_nodeFlag,
                                            std::string* _aidl_return) override {
         (void)in_deviceId;
+
+        // Tier 1/2: OS16 sysfs nodes (used whenever /proc/touchpanel is present,
+        // including on an HBP boot). Probe on every call; no cached gate.
+        std::string touchpanelValue;
+        if (oplus_touch::TouchNodeBackend::readTouchpanelNode(in_nodeFlag, &touchpanelValue)) {
+            *_aidl_return = touchpanelValue;
+            return ::ndk::ScopedAStatus::ok();
+        }
+        if (oplus_touch::TouchNodeBackend::hbpPresent()) {
+            __android_log_print(ANDROID_LOG_INFO, kTag,
+                                "HBP nodes present but node %d has no sysfs file; "
+                                "HBP transport is owned by touchDaemon, falling back",
+                                in_nodeFlag);
+        }
+
+        // Tier 3: Transsion gesture nodes (the only live backend on X6739).
         if (in_nodeFlag == kNodeDoubleTapEnable) {
             const int cc = readGestureFlag("cc");
             *_aidl_return = (cc == 1) ? "1" : "0";
@@ -238,7 +266,11 @@ public:
                                             const std::string& in_info,
                                             int32_t* _aidl_return) override {
         (void)in_deviceId;
-        *_aidl_return = applyNode(in_nodeFlag, in_info);
+        // Tier 1/2: OS16 sysfs first, Tier 3: gesture nodes on failure.
+        const int32_t touchpanelRc =
+                oplus_touch::TouchNodeBackend::writeTouchpanelNode(in_nodeFlag, in_info);
+        *_aidl_return = (touchpanelRc == kStatusOk) ? touchpanelRc
+                                                    : applyNode(in_nodeFlag, in_info);
         return ::ndk::ScopedAStatus::ok();
     }
 
@@ -246,9 +278,12 @@ public:
                                           const std::string& in_info,
                                           int32_t* _aidl_return) override {
         (void)in_deviceId;
-        (void)in_nodeFlag;
-        (void)in_info;
-        *_aidl_return = kStatusFailed;
+        // No dedicated BT-info node exists in either backend; route the write
+        // through the same presence-probed chain as a normal node write.
+        const int32_t touchpanelRc =
+                oplus_touch::TouchNodeBackend::writeTouchpanelNode(in_nodeFlag, in_info);
+        *_aidl_return = (touchpanelRc == kStatusOk) ? touchpanelRc
+                                                    : applyNode(in_nodeFlag, in_info);
         return ::ndk::ScopedAStatus::ok();
     }
 
@@ -261,26 +296,81 @@ public:
 
     ::ndk::ScopedAStatus touchNotifyClient(int32_t in_clientFlag, const OplusTouchInfo& in_info,
                                            int32_t* _aidl_return) override {
-        (void)in_clientFlag;
-        (void)in_info;
-        *_aidl_return = kStatusFailed;
+        // Route the notification through the same presence-probed chain and
+        // fan it out to every registered callback.
+        int32_t rc = kStatusOk;
+        if (!in_info.info.empty()) {
+            const int32_t touchpanelRc =
+                    oplus_touch::TouchNodeBackend::writeTouchpanelNode(in_info.nodeFlag,
+                                                                       in_info.info);
+            rc = (touchpanelRc == kStatusOk) ? touchpanelRc
+                                             : applyNode(in_info.nodeFlag, in_info.info);
+        }
+        dispatchCallback(in_clientFlag, in_info);
+        *_aidl_return = rc;
         return ::ndk::ScopedAStatus::ok();
     }
 
     ::ndk::ScopedAStatus registerEventCallback(
             const std::shared_ptr<IOplusTouchEventCallback>& in_callback,
             int32_t* _aidl_return) override {
-        (void)in_callback;
-        *_aidl_return = kStatusFailed;
+        if (in_callback == nullptr) {
+            *_aidl_return = kResultFailed;
+            return ::ndk::ScopedAStatus::ok();
+        }
+        {
+            const std::lock_guard<std::mutex> lock(mCallbacksMutex);
+            for (const auto& cb : mCallbacks) {
+                if (cb == in_callback) {
+                    *_aidl_return = kStatusOk;
+                    return ::ndk::ScopedAStatus::ok();
+                }
+            }
+            mCallbacks.push_back(in_callback);
+        }
+        // The backend is probed at registration time for diagnostics; storage
+        // itself does not depend on which backend is live.
+        (void)oplus_touch::TouchNodeBackend::preferredBackend(kNodeDoubleTapEnable);
+        *_aidl_return = kStatusOk;
         return ::ndk::ScopedAStatus::ok();
     }
 
     ::ndk::ScopedAStatus unregisterEventCallback(
             const std::shared_ptr<IOplusTouchEventCallback>& in_callback,
             int32_t* _aidl_return) override {
-        (void)in_callback;
-        *_aidl_return = kStatusFailed;
+        {
+            const std::lock_guard<std::mutex> lock(mCallbacksMutex);
+            for (auto it = mCallbacks.begin(); it != mCallbacks.end(); ++it) {
+                if (*it == in_callback) {
+                    mCallbacks.erase(it);
+                    break;
+                }
+            }
+        }
+        (void)oplus_touch::TouchNodeBackend::preferredBackend(kNodeDoubleTapEnable);
+        *_aidl_return = kStatusOk;
         return ::ndk::ScopedAStatus::ok();
+    }
+
+    void dispatchCallback(int32_t clientFlag, const OplusTouchInfo& info) {
+        std::vector<std::shared_ptr<IOplusTouchEventCallback>> snapshot;
+        {
+            const std::lock_guard<std::mutex> lock(mCallbacksMutex);
+            snapshot = mCallbacks;
+        }
+        for (const auto& cb : snapshot) {
+            cb->touchSendCommand(clientFlag, info);
+        }
+    }
+
+    void notifyGesture(int gestureType) {
+        OplusTouchInfo info;
+        info.time = 0;
+        info.deviceId = 0;
+        info.nodeFlag = kNodeCoordinate;
+        info.data = gestureType;
+        info.info = std::to_string(gestureType);
+        dispatchCallback(gestureType, info);
     }
 
 private:
@@ -345,6 +435,8 @@ private:
 
     std::atomic<int> mLastGestureType;
     unsigned long mCurrentNode21Mask;
+    std::mutex mCallbacksMutex;
+    std::vector<std::shared_ptr<IOplusTouchEventCallback>> mCallbacks;
 };
 
 int main(int argc, char** argv) {
@@ -385,6 +477,7 @@ int main(int argc, char** argv) {
         // to process KEYCODE_F4 without waking the display for music gestures.
         acquireTimedWakeLock();
         service->setCurrentGesture(gestureType);
+        service->notifyGesture(gestureType);
 
         if (gestureType == 1) {
             __android_log_print(ANDROID_LOG_INFO, kTag, "DT2W gesture detected, waking display");

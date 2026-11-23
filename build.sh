@@ -49,7 +49,7 @@ $CC -std=c++17 -O2 -fPIE -fvisibility=hidden \
 -Wall -Wno-unused-parameter \
 -I"$TREE/include" -I"$GEN" \
 -c "$TREE/src/OplusTouchService.cpp" -o "$OUT/OplusTouchService.o"
-for src in "$TREE"/src/GestureShape.cpp "$TREE"/src/GestureWatcher.cpp "$TREE"/src/CameraLauncher.cpp; do
+for src in "$TREE"/src/GestureShape.cpp "$TREE"/src/GestureWatcher.cpp "$TREE"/src/CameraLauncher.cpp "$TREE"/src/TouchNodeBackend.cpp; do
 $CC -std=c++17 -O2 -fPIE -fvisibility=hidden \
     -Wall -Wno-unused-parameter \
     -I"$TREE/include" -I"$GEN" -I"$TREE/src" \
@@ -70,6 +70,7 @@ $CC -std=c++17 -O2 -fPIE -fvisibility=hidden \
 $CC -pie -fPIE \
     "$OUT/OplusTouchService.o" \
     "$OUT/GestureShape.o" "$OUT/GestureWatcher.o" "$OUT/CameraLauncher.o" \
+    "$OUT/TouchNodeBackend.o" \
     "$OUT/IOplusTouch.o" "$OUT/IOplusTouchEventCallback.o" "$OUT/OplusTouchInfo.o" \
     "$OUT/emutls.c.o" \
     -L"$ROM/system/system/lib64" -lbinder_ndk -llog \
