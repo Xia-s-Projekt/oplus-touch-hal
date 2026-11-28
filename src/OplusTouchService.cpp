@@ -25,6 +25,8 @@
 #include <android/binder_process.h>
 #include <android/log.h>
 
+#include "debug_log.h"
+
 #include <aidl/vendor/oplus/hardware/touch/BnOplusTouch.h>
 #include <aidl/vendor/oplus/hardware/touch/IOplusTouchEventCallback.h>
 #include <aidl/vendor/oplus/hardware/touch/OplusTouchInfo.h>
@@ -51,6 +53,9 @@ using ::aidl::vendor::oplus::hardware::touch::OplusTouchInfo;
 namespace {
 
 constexpr const char* kTag = "OplusTouchService";
+
+#define LOGI_D(...) \
+    do { if (oplus_touch::debug_enabled()) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__); } while (0)
 
 constexpr const char* kGestureFunction = "/proc/gesture_function";
 constexpr const char* kGestureState = "/proc/gesture_state";
@@ -89,7 +94,7 @@ bool writeGestureCommand(const char* cmd) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "write %s '%s' failed: %zd", kGestureFunction, cmd, n);
         return false;
     }
-    __android_log_print(ANDROID_LOG_INFO, kTag, "gesture command '%s'", cmd);
+    LOGI_D("gesture command '%s'", cmd);
     return true;
 }
 
@@ -181,7 +186,7 @@ public:
     ::ndk::ScopedAStatus initialize(int32_t* _aidl_return) override {
         *_aidl_return = kStatusOk;
         // Diagnostic only: presence probing is never a startup gate.
-        __android_log_print(ANDROID_LOG_INFO, kTag,
+        LOGI_D(
                             "hbp=%d touchpanel=%d gesture=%d",
                             oplus_touch::TouchNodeBackend::hbpPresent(),
                             oplus_touch::TouchNodeBackend::touchpanelPresent(),
@@ -212,7 +217,7 @@ public:
             return ::ndk::ScopedAStatus::ok();
         }
         if (oplus_touch::TouchNodeBackend::hbpPresent()) {
-            __android_log_print(ANDROID_LOG_INFO, kTag,
+            LOGI_D(
                                 "HBP nodes present but node %d has no sysfs file; "
                                 "HBP transport is owned by touchDaemon, falling back",
                                 in_nodeFlag);
@@ -239,7 +244,7 @@ public:
             snprintf(buf, sizeof(buf), "%d,540:1000,560:1050,580:1100,600:1150,620:1200,640:1250,1",
                      gestureType);
             *_aidl_return = buf;
-            __android_log_print(ANDROID_LOG_INFO, kTag,
+            LOGI_D(
                                 "node 2 coordinate read: raw=0x%02x -> '%s'", rawId, buf);
             return ::ndk::ScopedAStatus::ok();
         }
@@ -379,7 +384,7 @@ private:
             const int g = atoi(info.c_str());
             if (g > 0) {
                 mLastGestureType.store(g);
-                __android_log_print(ANDROID_LOG_INFO, kTag, "setCurrentGesture via node 2: %d", g);
+                LOGI_D("setCurrentGesture via node 2: %d", g);
                 return kStatusOk;
             }
         }
@@ -395,7 +400,7 @@ private:
                 mask = strtoul(info.c_str(), nullptr, 16);
             }
             mCurrentNode21Mask = mask;
-            __android_log_print(ANDROID_LOG_INFO, kTag,
+            LOGI_D(
                                 "node 21 config '%s' parsed as mask 0x%lx (%lu)",
                                 info.c_str(), mask, mask);
 
@@ -428,7 +433,7 @@ private:
             return kStatusOk;
         }
 
-        __android_log_print(ANDROID_LOG_INFO, kTag, "node %d is not available on this kernel",
+        LOGI_D("node %d is not available on this kernel",
                             nodeFlag);
         return kStatusOk;
     }
@@ -457,7 +462,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    __android_log_print(ANDROID_LOG_INFO, kTag, "service %s registered successfully", instance.c_str());
+    LOGI_D("service %s registered successfully", instance.c_str());
 
     // Arm gesture driver categories on startup.
     writeGestureCommand("al1");
@@ -480,10 +485,14 @@ int main(int argc, char** argv) {
         service->notifyGesture(gestureType);
 
         if (gestureType == 1) {
-            __android_log_print(ANDROID_LOG_INFO, kTag, "DT2W gesture detected, waking display");
-            oplus_touch::emitGestureKey(224);
+            LOGI_D("DT2W gesture detected, waking display");
+            if (!oplus_touch::emitPowerWakeup()) {
+                __android_log_print(ANDROID_LOG_WARN, kTag,
+                                    "power wakeup failed, falling back to keyevent 224");
+                oplus_touch::emitGestureKey(224);
+            }
         } else {
-            __android_log_print(ANDROID_LOG_INFO, kTag,
+            LOGI_D(
                                 "gesture %d detected, letting KEYCODE_F4 dispatch", gestureType);
         }
     });

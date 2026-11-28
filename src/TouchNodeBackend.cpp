@@ -2,6 +2,8 @@
 
 #include <android/log.h>
 
+#include "debug_log.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -13,6 +15,9 @@ namespace oplus_touch {
 namespace {
 
 constexpr const char* kTag = "OplusTouchService";
+
+#define LOGI_D(...) \
+    do { if (debug_enabled()) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__); } while (0)
 
 bool fileExists(const char* path) {
     return access(path, F_OK) == 0;
@@ -77,7 +82,7 @@ bool TouchNodeBackend::readTouchpanelNode(int32_t nodeFlag, std::string* out) {
     std::string value(buf, static_cast<size_t>(n));
     while (!value.empty() && (value.back() == '\n' || value.back() == '\r')) value.pop_back();
     *out = value;
-    __android_log_print(ANDROID_LOG_INFO, kTag, "read %s -> '%s'", path.c_str(), value.c_str());
+    LOGI_D("read %s -> '%s'", path.c_str(), value.c_str());
     return true;
 }
 
@@ -94,7 +99,7 @@ int32_t TouchNodeBackend::writeTouchpanelNode(int32_t nodeFlag, const std::strin
     const ssize_t n = write(fd, info.data(), info.size());
     close(fd);
     if (n != static_cast<ssize_t>(info.size())) return -1;
-    __android_log_print(ANDROID_LOG_INFO, kTag, "write %s <- '%s'", path.c_str(), info.c_str());
+    LOGI_D("write %s <- '%s'", path.c_str(), info.c_str());
     return 0;
 }
 

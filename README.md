@@ -219,3 +219,16 @@ service (`kill` it — init restarts it and it re-registers) after any probe.
 **`input keyevent 26` is a reboot on this ROM.** KEYCODE_POWER from a shell
 reboots the device (`sys.boot.reason` = `reboot,shell`). Use
 `input keyevent 223` (KEYCODE_SLEEP) to blank the panel and `224` to wake it.
+
+## Debug logging
+
+Verbose logging is off by default. Every DEBUG/INFO/VERBOSE log call in this
+HAL is gated by `persist.sys.rianixia.debug`; the vendor alias
+`persist.vendor.rianixia.debug` takes precedence when it is set. `1` or `true`
+enables debug output, unset/`0`/`false` keeps logcat quiet:
+
+    adb shell setprop persist.sys.rianixia.debug 1
+
+Restart the HAL after changing the property. ERROR/WARN logs for genuine
+failures are always emitted, including the DT2W power-wakeup fallback warning.
+The AIDL interface is unchanged.

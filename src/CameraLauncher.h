@@ -22,6 +22,11 @@ bool isScreenOff();
 // Default keyCode 134 (KeyEvent.KEYCODE_F4) triggers OPlus screen-off gesture dispatch.
 bool emitGestureKey(int keyCode = 134);
 
+// Requests a real PowerManager wakeup. `input keyevent 224` is an injected
+// event, which PhoneWindowManager refuses to treat as a wake key; the `power
+// wakeup` shell command goes through PowerManagerService instead.
+bool emitPowerWakeup();
+
 // Wakes the display and opens the camera. Returns true when the activity
 // start was accepted.
 bool launchCamera();

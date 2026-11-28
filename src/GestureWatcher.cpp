@@ -35,6 +35,8 @@
 
 #include <android/log.h>
 
+#include "debug_log.h"
+
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -47,6 +49,9 @@ namespace oplus_touch {
 namespace {
 
 constexpr const char* kTag = "OplusTouchService";
+
+#define LOGI_D(...) \
+    do { if (debug_enabled()) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__); } while (0)
 
 constexpr const char* kGestureFunction = "/proc/gesture_function";
 
@@ -154,7 +159,7 @@ bool GestureWatcher::start(const std::string& devicePath, GestureCallback onGest
 
     m_running = true;
     std::thread(&GestureWatcher::run, this).detach();
-    __android_log_print(ANDROID_LOG_INFO, kTag, "watching %s (panel %dx%d)",
+    LOGI_D("watching %s (panel %dx%d)",
                         devicePath.c_str(), static_cast<int>(m_panel_width),
                         static_cast<int>(m_panel_height));
     return true;
@@ -284,7 +289,7 @@ void GestureWatcher::finishStroke() {
     const bool matched = matchesLetterO(m_points.data(), m_points.size(), panel);
     m_points.clear();
     if (matched) {
-        __android_log_print(ANDROID_LOG_INFO, kTag, "stroke matched the letter O");
+        LOGI_D("stroke matched the letter O");
         report(6, 'o', "stroke");
     }
 }
@@ -305,7 +310,7 @@ void GestureWatcher::onDriverGesture() {
         return;
     }
 
-    __android_log_print(ANDROID_LOG_INFO, kTag,
+    LOGI_D(
                         "driver reported gesture id 0x%02x ('%c') -> gestureType %d",
                         id, id, gestureType);
     report(gestureType, static_cast<char>(id), "driver");
@@ -313,7 +318,7 @@ void GestureWatcher::onDriverGesture() {
 
 void GestureWatcher::report(int gestureType, char id, const char* origin) {
     if (gestureType <= 0) return;
-    __android_log_print(ANDROID_LOG_INFO, kTag, "gesture %d ('%c') accepted (%s)",
+    LOGI_D("gesture %d ('%c') accepted (%s)",
                         gestureType, id, origin);
     if (m_on_gesture) m_on_gesture(gestureType);
 }

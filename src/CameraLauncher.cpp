@@ -6,6 +6,8 @@
 
 #include <android/log.h>
 
+#include "debug_log.h"
+
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +16,9 @@ namespace oplus_touch {
 namespace {
 
 constexpr const char* kTag = "OplusTouchService";
+
+#define LOGI_D(...) \
+    do { if (debug_enabled()) __android_log_print(ANDROID_LOG_INFO, kTag, __VA_ARGS__); } while (0)
 
 constexpr const char* kCmd = "/system/bin/cmd";
 constexpr const char* kDpms = "/sys/class/drm/card0-DSI-1/dpms";
@@ -67,7 +72,14 @@ bool emitGestureKey(int keyCode) {
     snprintf(codeBuf, sizeof(codeBuf), "%d", keyCode);
     const char* argv[] = {kCmd, "input", "keyevent", codeBuf, nullptr};
     const int status = runCmd(argv);
-    __android_log_print(ANDROID_LOG_INFO, kTag, "emitGestureKey %d status %d", keyCode, status);
+    LOGI_D("emitGestureKey %d status %d", keyCode, status);
+    return status == 0;
+}
+
+bool emitPowerWakeup() {
+    const char* argv[] = {kCmd, "power", "wakeup", nullptr};
+    const int status = runCmd(argv);
+    LOGI_D("power wakeup status %d", status);
     return status == 0;
 }
 
@@ -76,7 +88,7 @@ bool launchCamera() {
     // woken before the activity can be shown.
     const char* wake[] = {kCmd, "input", "keyevent", "224", nullptr};
     const int wake_status = runCmd(wake);
-    __android_log_print(ANDROID_LOG_INFO, kTag, "wakeup keyevent status %d", wake_status);
+    LOGI_D("wakeup keyevent status %d", wake_status);
 
     // The keyevent is delivered asynchronously, so give the display a moment
     // to come up before the activity is asked to show itself.
@@ -85,7 +97,7 @@ bool launchCamera() {
     const char* start[] = {kCmd, "activity", "start-activity", "--user", "0",
                            "-a", "android.media.action.IMAGE_CAPTURE", nullptr};
     const int start_status = runCmd(start);
-    __android_log_print(ANDROID_LOG_INFO, kTag, "camera start status %d", start_status);
+    LOGI_D("camera start status %d", start_status);
     return start_status == 0;
 }
 
